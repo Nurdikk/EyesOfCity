@@ -2,10 +2,17 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="City Eyes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
   <meta name="theme-color" content="#0b223b">
   <meta name="description" content="City Eyes Almaty helps people explore mapped pharmacies, clinics, public services and bus stops through accessible lists, maps and voice commands.">
-  <title>City Eyes 3.0 — Almaty | Accessible city explorer</title>
+  <title>City Eyes — Almaty | Accessible city explorer</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzx6iT2xI6R6KQIrKWs4a7lWWA=" crossorigin="anonymous">
   <link rel="stylesheet" href="style.css">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous" defer></script>
@@ -42,6 +49,7 @@
         <div class="route-controls"><div><label for="routeStart">Starting point</label><select id="routeStart"><option value="center" selected>Satbayev University (demo start)</option><option value="gps">My current location (permission required)</option></select></div><div class="route-destination"><strong>Destination</strong><p id="routeDestination">No destination selected</p></div></div>
         <div id="routeStatus" class="route-status" role="status" aria-live="polite">Choose a place to see a walking route.</div>
         <div id="routeResults" hidden><p id="routeSummary" class="route-summary"></p><h4>Step-by-step directions</h4><ol id="routeSteps" class="route-steps"></ol><div class="route-actions"><button type="button" class="btn btn-dark" id="readRouteBtn">▶ Read directions aloud</button><button type="button" class="btn btn-secondary" id="nextStepBtn">Read next step</button><button type="button" class="btn btn-secondary" id="stopReadingBtn">Stop reading</button><button type="button" class="btn btn-secondary" id="clearRouteBtn">Clear route</button></div></div>
+        <div class="route-actions"><a class="btn btn-secondary" id="externalRouteBtn" href="https://www.google.com/maps" target="_blank" rel="noopener noreferrer" hidden>Open walking route in Google Maps ↗</a></div>
         <p class="route-warning" id="routeWarning"><strong>Important:</strong> This is a general pedestrian planning aid, <strong>not live navigation</strong>. The route has not been checked for crossing safety, tactile paving, construction work, steps, curb ramps, audible signals, or suitability for blind travelers. Do not rely on it as your sole mobility aid. Your starting coordinates and destination are sent to the third-party routing service only when you request a route. <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener noreferrer">Routing service and privacy</a>.</p>
       </section>
       <div class="results-heading"><h3 id="resultsTitle">Accessible location list</h3><p id="resultCount" role="status" aria-live="polite" aria-atomic="true"></p></div>

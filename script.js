@@ -36,6 +36,10 @@ let routeSequence = 0;
 let routeDirections = [];
 let routeStepIndex = 0;
 let routeDestination = null;
+let activeTileLayer = null;
+let tileErrorCount = 0;
+let tileErrorWindow = 0;
+let mapRecoveryTimer = null;
 let visibleCount = PAGE_SIZE;
 let dataState = "loading";
 let dataGeneration = 0;
@@ -155,14 +159,38 @@ function mapStatus(message) { ui.status.textContent = message; }
 function createMap() {
   if (!window.L) {
     $("#mapFallback").hidden = false;
-    mapStatus("Map tiles unavailable. Text results may still load.");
+    mapStatus("The map library could not be loaded. The place list remains available; check your connection and reload.");
     return;
   }
-  map = L.map("cityMap", { scrollWheelZoom: false }).setView(ALMATY, 12);
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>', maxZoom: 19
-  }).addTo(map);
+  map = L.map("cityMap", { scrollWheelZoom: false, tap: true, preferCanvas: true }).setView(ALMATY, 12);
+  const tileSources = [
+    { url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", options: { subdomains: "abc", maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>' } },
+    { url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", options: { subdomains: "abcd", maxZoom: 20, attribution: '© OpenStreetMap contributors · © <a href="https://carto.com/attributions" target="_blank" rel="noopener noreferrer">CARTO</a>' } },
+    { url: "https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png", options: { subdomains: "abc", maxZoom: 19, attribution: '© OpenStreetMap contributors · Humanitarian style' } }
+  ];
+  let tileIndex = 0;
+  const addTileSource = () => {
+    if (activeTileLayer) map.removeLayer(activeTileLayer);
+    const source = tileSources[tileIndex];
+    activeTileLayer = L.tileLayer(source.url, { ...source.options, keepBuffer: 3, updateWhenIdle: true, updateWhenZooming: false });
+    activeTileLayer.on("tileerror", () => {
+      const now = Date.now();
+      if (now - tileErrorWindow > 10000) { tileErrorWindow = now; tileErrorCount = 0; }
+      tileErrorCount++;
+      if (tileErrorCount >= 4 && tileIndex < tileSources.length - 1) {
+        tileIndex++;
+        tileErrorCount = 0;
+        addTileSource();
+        mapStatus("The primary map source is unavailable. Switched to a backup map source.");
+      } else if (tileErrorCount >= 4) {
+        mapStatus("Map tiles are not responding. Try again later; place details and text directions may still work.");
+      }
+    });
+    activeTileLayer.addTo(map);
+  };
+  addTileSource();
   markers = L.layerGroup().addTo(map);
+  map.whenReady(() => { window.setTimeout(() => map && map.invalidateSize({ pan: false }), 150); });
 }
 function matchesQuery(place) {
   const text = `${place.name} ${place.address} ${CATEGORIES[place.kind]}`.toLocaleLowerCase("en");
@@ -416,6 +444,8 @@ function eraseRoute(cancel = true) {
   if (routePoints && map) map.removeLayer(routePoints);
   routeLine = null; routePoints = null;
   $("#routeResults").hidden = true;
+  const externalRoute = $("#externalRouteBtn");
+  if (externalRoute) externalRoute.hidden = true;
   if ("speechSynthesis" in window) speechSynthesis.cancel();
 }
 function formatDistance(meters) {
@@ -458,7 +488,7 @@ function getCurrentPosition() {
 }
 async function planRoute(place, providedOrigin = null) {
   if (!place || place.isDemo || !Number.isFinite(place.lat) || !Number.isFinite(place.lon)) {
-    feedback("Cannot route to fictional demo cards. Load real mapped places first.", true);
+    feedback("Cannot build a route: this destination does not have verified coordinates.", true);
     return;
   }
   eraseRoute();
@@ -466,56 +496,101 @@ async function planRoute(place, providedOrigin = null) {
   routeDestination = place;
   $("#routeDestination").textContent = `${place.name} — ${place.address}`;
   $("#route-planner").scrollIntoView({ behavior: "auto", block: "start" });
-  routeStatus("Preparing route…");
   $("#routeTitle").setAttribute("tabindex", "-1");
   $("#routeTitle").focus({ preventScroll: true });
+  routeStatus("Preparing your walking route…");
   const fromGPS = $("#routeStart").value === "gps";
   let origin;
   try { origin = providedOrigin || (fromGPS ? await getCurrentPosition() : ALMATY); }
   catch (error) { if (sequence === routeSequence) routeStatus(error.message); return; }
   if (sequence !== routeSequence) return;
-  if (Math.hypot(origin[0] - place.lat, origin[1] - place.lon) > 0.5) {
-    routeStatus("The starting point is too far from this local planning area. No request was sent."); return;
+  if (!Array.isArray(origin) || origin.length !== 2 || !origin.every(Number.isFinite)
+      || Math.abs(origin[0]) > 90 || Math.abs(origin[1]) > 180) {
+    routeStatus("The starting coordinates are invalid. Check your location setting and try again.");
+    return;
   }
-  const controller = new AbortController(); routeRequest = controller;
-  routeStatus("Requesting a pedestrian route from the public routing service…");
+  if (Math.hypot(origin[0] - place.lat, origin[1] - place.lon) > 0.5) {
+    routeStatus("The starting point is too far from this local planning area. No routing request was sent.");
+    return;
+  }
+  const externalLink = $("#externalRouteBtn");
+  if (externalLink) {
+    externalLink.href = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(`${origin[0]},${origin[1]}`)}&destination=${encodeURIComponent(`${place.lat},${place.lon}`)}&travelmode=walking`;
+    externalLink.hidden = false;
+  }
+  const controller = new AbortController();
+  routeRequest = controller;
+  const routeTimeout = window.setTimeout(() => controller.abort(), 25000);
+  routeStatus("Calculating a pedestrian route… This can take a few seconds.");
   const path = `${origin[1]},${origin[0]};${place.lon},${place.lat}`;
   const url = `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${path}?overview=full&geometries=geojson&steps=true`;
+  let lastError = null;
   try {
-    const routeTimeout = window.setTimeout(() => controller.abort(), 20000);
-    let response;
-    try { response = await fetch(url, { signal: controller.signal }); } finally { window.clearTimeout(routeTimeout); }
-    if (!response.ok) throw new Error(`Routing service returned HTTP ${response.status}.`);
-    const data = await response.json();
-    if (data.code !== "Ok" || !data.routes?.length) throw new Error("No pedestrian route was found for these coordinates.");
+    let data = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (sequence !== routeSequence) return;
+      try {
+        const response = await fetch(url, { signal: controller.signal, cache: "no-store", headers: { Accept: "application/json" } });
+        if (!response.ok) {
+          if (response.status === 429 || response.status >= 500) throw new Error(`Routing server temporarily returned ${response.status}.`);
+          throw new Error(`Routing server returned ${response.status}.`);
+        }
+        data = await response.json();
+        if (data.code !== "Ok" || !Array.isArray(data.routes) || !data.routes.length) {
+          throw new Error(data.message || "No pedestrian route was found for these points.");
+        }
+        break;
+      } catch (error) {
+        lastError = error;
+        if (error.name === "AbortError") throw error;
+        if (attempt === 0) {
+          routeStatus("The routing server did not respond. Retrying once…");
+          await new Promise((resolve, reject) => {
+            const timer = window.setTimeout(resolve, 900);
+            controller.signal.addEventListener("abort", () => { window.clearTimeout(timer); reject(new DOMException("Aborted", "AbortError")); }, { once: true });
+          });
+        }
+      }
+    }
+    if (!data) throw lastError || new Error("The routing service did not return a route.");
     const result = data.routes[0];
-    if (!result.geometry || !Array.isArray(result.geometry.coordinates) || !Array.isArray(result.legs)) throw new Error("Routing data is incomplete.");
+    const coords = result.geometry?.coordinates;
+    if (!Array.isArray(coords) || coords.length < 2 || !coords.every((point) => Array.isArray(point) && point.length >= 2 && Number.isFinite(point[0]) && Number.isFinite(point[1]))
+        || !Array.isArray(result.legs) || !Number.isFinite(result.distance) || !Number.isFinite(result.duration)) {
+      throw new Error("The routing server returned incomplete or invalid route data.");
+    }
     if (sequence !== routeSequence) return;
-    const steps = result.legs.flatMap(leg => leg.steps || []);
+    const steps = result.legs.flatMap(leg => Array.isArray(leg.steps) ? leg.steps : []);
     routeDirections = steps.slice(0, 250).map(instruction);
-    if (!routeDirections.length) routeDirections = ["The service did not return turn-by-turn directions."];
+    if (!routeDirections.length) routeDirections = ["Turn-by-turn instructions are unavailable for this route. Open the route in Google Maps for navigation."];
     routeStepIndex = 0;
-    const list = $("#routeSteps"); list.replaceChildren();
+    const list = $("#routeSteps");
+    list.replaceChildren();
     for (const direction of routeDirections) {
       const li = document.createElement("li"); li.textContent = direction; list.append(li);
     }
     $("#routeSummary").textContent = `${formatDistance(result.distance)} · About ${Math.max(1, Math.round(result.duration / 60))} min on foot (estimate) · ${fromGPS ? "Your approximate location" : "Satbayev University demonstration start"} → ${place.name}`;
     $("#routeResults").hidden = false;
-    if (map) {
-      routeLine = L.geoJSON(result.geometry, { style: { color: "#135fce", weight: 7, opacity: 0.9 } }).addTo(map);
+    if (map && window.L) {
+      if (routeLine) map.removeLayer(routeLine);
+      if (routePoints) map.removeLayer(routePoints);
+      routeLine = L.geoJSON(result.geometry, { style: { color: "#135fce", weight: 7, opacity: 0.9, lineCap: "round", lineJoin: "round" } }).addTo(map);
       routePoints = L.layerGroup([
-        L.circleMarker(origin, { radius: 8, color: "#092538", fillColor: "#a5e2d2", fillOpacity: 1 }),
-        L.circleMarker([place.lat, place.lon], { radius: 8, color: "#092538", fillColor: "#ffd166", fillOpacity: 1 })
+        L.circleMarker(origin, { radius: 8, color: "#092538", weight: 2, fillColor: "#a5e2d2", fillOpacity: 1 }),
+        L.circleMarker([place.lat, place.lon], { radius: 8, color: "#092538", weight: 2, fillColor: "#ffd166", fillOpacity: 1 })
       ]).addTo(map);
-      if (routeLine.getBounds().isValid()) map.fitBounds(routeLine.getBounds(), { padding: [35, 35] });
+      const bounds = routeLine.getBounds();
+      if (bounds.isValid()) map.fitBounds(bounds, { padding: [35, 35], maxZoom: 17 });
     }
-    routeStatus("Walking route created. Review the steps below. This is not verified accessible or safe navigation.");
-    feedback(`A walking route to ${place.name} is ready. The route is not verified for accessibility or safety.`, true);
+    routeStatus("Walking route created. Review the directions before setting off. Accessibility and crossing safety are not verified.");
+    feedback(`A walking route to ${place.name} is ready. Check the route before travelling.`, true);
   } catch (error) {
     if (sequence !== routeSequence) return;
-    if (error.name === "AbortError") { routeStatus("Routing took too long or was interrupted. Please select Plan route to retry."); return; }
-    routeStatus(`Could not build the route. ${error.message} Try again later or choose another location.`);
+    const reason = error.name === "AbortError" ? "The request timed out or was cancelled." : error.message;
+    routeStatus(`Could not calculate the walking route. ${reason} You can retry or open the destination in Google Maps.`);
+    if (externalLink) externalLink.hidden = false;
   } finally {
+    window.clearTimeout(routeTimeout);
     if (routeRequest === controller) routeRequest = null;
   }
 }
@@ -765,7 +840,7 @@ $("#categoryList").addEventListener("click", (event) => { const button = event.t
 $("#taggedAccessOnly").addEventListener("change", (event) => { taggedAccessOnly = event.target.checked; visibleCount = PAGE_SIZE; render(); announce(ui.count.textContent); });
 $("#copyReportBtn").addEventListener("click", copyIssueReport);
 $("#locateBtn").addEventListener("click", useLocation);
-$("#resetMapBtn").addEventListener("click", () => { if (map) map.setView(ALMATY, 12); announce("Map reset to Satbayev University."); });
+$("#resetMapBtn").addEventListener("click", () => { if (map) { map.setView(ALMATY, 12); refreshMapLayout(); } announce("Map reset to Satbayev University."); });
 $("#welcomeBtn").addEventListener("click", () => say("Welcome to City Eyes Almaty. Discover city services using a map, text-based search, or voice commands. Press Space outside controls to start voice search."));
 $("#settingsBtn").addEventListener("click", () => ui.settings.showModal());
 $("#closeSettingsBtn").addEventListener("click", () => ui.settings.close());
@@ -785,6 +860,19 @@ document.addEventListener("keydown", (event) => {
   if (ui.settings.open || ui.info.open || interactiveTarget(event.target)) return;
   event.preventDefault(); toggleVoice();
 });
+function refreshMapLayout() {
+  if (!map || !document.getElementById("cityMap")) return;
+  if (mapRecoveryTimer) window.clearTimeout(mapRecoveryTimer);
+  mapRecoveryTimer = window.setTimeout(() => {
+    if (!map) return;
+    map.invalidateSize({ pan: false });
+    if (activeTileLayer) activeTileLayer.redraw();
+  }, 250);
+}
+window.addEventListener("pageshow", refreshMapLayout);
+window.addEventListener("resize", refreshMapLayout, { passive: true });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshMapLayout(); });
+window.addEventListener("orientationchange", refreshMapLayout, { passive: true });
 window.addEventListener("pagehide", () => { stopVoice(); if ("speechSynthesis" in window) window.speechSynthesis.cancel(); if (fetchController) fetchController.abort(); if (routeRequest) routeRequest.abort(); });
 setContrast(storageGet("city-eyes-contrast") === "1");
 setFontSize(storageGet("city-eyes-font-size") || 100);
@@ -792,3 +880,11 @@ chooseInitialPlaces();
 createMap();
 render();
 loadLocations();
+
+// Installable app shell. The map and routing still need an internet connection.
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./service-worker.js", { scope: "./" })
+      .catch(() => announce("Offline app support could not be enabled. The website remains usable online."));
+  }, { once: true });
+}
