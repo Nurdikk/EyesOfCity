@@ -275,6 +275,8 @@ function makeButton(label, ariaLabel, callback) {
 }
 function render() {
   const matched = locations.filter(matchesQuery);
+  const away = (p) => distanceMeters(userPosition, [p.lat, p.lon]);
+  if (userPosition) matched.sort((a, b) => away(a) - away(b));
   const filtered = matched.slice(0, visibleCount);
   const grid = ui.grid;
   grid.replaceChildren();
@@ -310,6 +312,12 @@ function render() {
       actions.append(mapButton, routeButton);
     }
     card.append(icon, title, category, addr, access, actions);
+    if (userPosition && !place.isDemo) {
+      const distance = document.createElement("p");
+      distance.className = "place-meta";
+      distance.textContent = `${formatDistance(away(place))} in a straight line`;
+      addr.after(distance);
+    }
     fragment.append(card);
   }
   if (!filtered.length) {
@@ -365,8 +373,21 @@ function selectCategory(kind, spoken = false) {
   announce(`${CATEGORIES[kind]}. ${ui.count.textContent}.`);
   if (spoken) say(`${CATEGORIES[kind]}. ${ui.count.textContent}.`);
 }
+let searchCenter = ALMATY;
+let pendingLoad = null;
+// Reload places around the user once they are more than 500 m from the last search center.
+function updateNearby(position) {
+  userPosition = position;
+  $("#routeStart").value = "gps";
+  if (distanceMeters(position, searchCenter) > 500) {
+    searchCenter = position;
+    pendingLoad = loadLocations();
+  } else render();
+  return pendingLoad || Promise.resolve();
+}
+function areaName() { return searchCenter === ALMATY ? "Satbayev University" : "your location"; }
 function locationQuery() {
-  const lat = ALMATY[0], lon = ALMATY[1], r = SEARCH_RADIUS_METERS;
+  const lat = searchCenter[0], lon = searchCenter[1], r = SEARCH_RADIUS_METERS;
   return `[out:json][timeout:25];(
     nwr(around:${r},${lat},${lon})[amenity=pharmacy];
     nwr(around:${r},${lat},${lon})[shop=chemist];
@@ -426,7 +447,7 @@ async function loadLocations() {
   render();
   mapStatus(cached
     ? `Showing ${locations.length} saved places while refreshing OpenStreetMap data…`
-    : `Loading live OpenStreetMap places within ${SEARCH_RADIUS_METERS / 1000} km of Satbayev University…`);
+    : `Loading live OpenStreetMap places within ${SEARCH_RADIUS_METERS / 1000} km of ${areaName()}…`);
 
   const controller = new AbortController();
   fetchController = controller;
@@ -458,7 +479,7 @@ async function loadLocations() {
     datasetSource = "live";
     dataState = "ready";
     savePlaces(livePlaces);
-    mapStatus(`Loaded ${livePlaces.length} live places from OpenStreetMap within ${SEARCH_RADIUS_METERS / 1000} km of Satbayev University. Map data is community-maintained; opening hours and accessibility are not independently verified.`);
+    mapStatus(`Loaded ${livePlaces.length} live places from OpenStreetMap within ${SEARCH_RADIUS_METERS / 1000} km of ${areaName()}. Map data is community-maintained; opening hours and accessibility are not independently verified.`);
     render();
     announce(`Loaded ${livePlaces.length} places from OpenStreetMap.`);
   } catch (error) {
@@ -492,10 +513,9 @@ function useLocation() {
       if (locationMarker) map.removeLayer(locationMarker);
       locationMarker = L.circleMarker([coords.latitude, coords.longitude], { radius: 10, color: "#0b223b", fillColor: "#a5e2d2", fillOpacity: 1 }).addTo(map);
       locationMarker.bindPopup("Your approximate location");
-      map.setView([coords.latitude, coords.longitude], 14);
+      map.setView([coords.latitude, coords.longitude], 15);
     }
-    userPosition = [coords.latitude, coords.longitude];
-    mapStatus("Your location is shown on the map. Use a nearest-place command to search by distance among currently loaded results.");
+    updateNearby([coords.latitude, coords.longitude]);
     announce("Location found. Map centered on your position.");
     $("#locateBtn").disabled = false;
   }, () => {
@@ -739,6 +759,10 @@ function findNamedPlace(command, kind = null) {
 async function findByVoice(command, wantsRoute) {
   const kind = placeCategory(command);
   const nearest = /nearest|closest|nearby/.test(command) || wantsRoute;
+  if (nearest) {
+    try { await updateNearby(await getCurrentPosition()); }
+    catch { $("#routeStart").value = "center"; }
+  }
     const candidates = locations.filter((place) => !place.isDemo && (!kind || place.kind === kind) && (!taggedAccessOnly || place.accessTags["Wheelchair access"] === "yes"));
   const genericWords = new Set(["please", "a", "an", "the", "to", "for", "me", "i", "you", "how", "can", "could", "would", "do", "want", "need", "like", "is", "on", "of", "and", "with", "from", "give", "get", "show", "find", "search", "navigate", "navigation", "build", "make", "plan", "walking", "walk", "route", "directions", "way", "nearest", "closest", "nearby", "near", "my", "in", "at", "around", "almaty", "pharmacy", "pharmacies", "chemist", "clinic", "clinics", "hospital", "hospitals", "doctor", "medical", "public", "service", "center", "centre", "services", "government", "bus", "stop", "stops", "transport"]);
   const specificWords = command.replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((word) => word && !genericWords.has(word));
@@ -837,6 +861,7 @@ async function voiceCommand(raw) {
   if (/where am i|locate me|find my location/.test(command)) {
     try {
       const coords = await getCurrentPosition();
+      updateNearby(coords);
       if (map) {
         if (locationMarker) map.removeLayer(locationMarker);
         locationMarker = L.circleMarker(coords, { radius: 10, color: "#0b223b", fillColor: "#a5e2d2", fillOpacity: 1 }).addTo(map);
@@ -912,7 +937,9 @@ $("#categoryList").addEventListener("click", (event) => { const button = event.t
 $("#taggedAccessOnly").addEventListener("change", (event) => { taggedAccessOnly = event.target.checked; visibleCount = PAGE_SIZE; render(); announce(ui.count.textContent); });
 $("#copyReportBtn").addEventListener("click", copyIssueReport);
 $("#locateBtn").addEventListener("click", useLocation);
-$("#resetMapBtn").addEventListener("click", () => { if (map) { map.setView(ALMATY, 12); refreshMapLayout(); } announce("Map reset to Satbayev University."); });
+$("#resetMapBtn").addEventListener("click", () => { if (map) { map.setView(ALMATY, 12); refreshMapLayout(); if (locationMarker) map.removeLayer(locationMarker); }
+  userPosition = null; $("#routeStart").value = "center";
+  if (searchCenter !== ALMATY) { searchCenter = ALMATY; pendingLoad = loadLocations(); } else render(); announce("Map reset to Satbayev University."); });
 $("#welcomeBtn").addEventListener("click", () => say("Welcome to City Eyes Almaty. Discover city services using a map, text-based search, or voice commands. Press Space outside controls to start voice search."));
 $("#settingsBtn").addEventListener("click", () => ui.settings.showModal());
 $("#closeSettingsBtn").addEventListener("click", () => ui.settings.close());

@@ -150,13 +150,14 @@ Please say or type a command.|Скажите или введите команд�
 `.trim().split("\n").map((line) => line.split("|")));
 
 const RULES = [
+  [/^([\d.]+) (km|m) in a straight line$/, (m, d, u) => `${d} ${u === "km" ? "км" : "м"} по прямой`],
   [/^No mapped .+ found in the current area\.$/, "В загруженных данных таких мест нет."],
   [/^Text size:? (\d+)(%| percent)\.$/, "Размер текста: $1%."],
   [/^(Pharmacies|Clinics|Public service centers|Bus stops)\. (Showing .*?)\.*$/, (m, c, rest) => `${RU[c]}. ${tr(rest)}`],
   [/^Showing (\d+) of (\d+) matching places(?: for (.+?))?\.?$/, (m, a, b, q) => `Показано ${a} из ${b}${q ? ` по запросу «${q}»` : ""}`],
   [/^Demo: Showing (\d+) of (\d+).*/, "Демо: показано $1 из $2"],
   [/^Wheelchair access: (.+)$/i, (m, v) => `Доступ на коляске: ${({ "not specified": "не указано", "reported accessible / available": "есть", "reported not accessible / unavailable": "нет", "reported limited access": "ограничен" })[v] || v}`],
-  [/^Loaded (\d+) live places.*/, "Загружено мест из OpenStreetMap: $1 (радиус 8 км от университета Сатпаева). Доступность не проверена."],
+  [/^Loaded (\d+) live places.*/, "Загружено мест из OpenStreetMap: $1 (радиус 8 км). Доступность не проверена."],
   [/^Showing (\d+) saved places while.*/, "Показаны сохранённые места ($1), данные обновляются…"],
   [/^Loading live OpenStreetMap.*/, "Загружаем места из OpenStreetMap…"],
   [/^Could not refresh live places\. Showing (\d+).*/, "Обновить не удалось. Показаны сохранённые места: $1."],
