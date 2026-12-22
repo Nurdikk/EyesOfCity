@@ -179,3 +179,6 @@ input,select,textarea{font-size:16px}
 /* Keep hidden route fallback controls hidden even when button styles are applied. */
 #externalRouteBtn[hidden]{display:none}
 @media(max-width:760px){#externalRouteBtn{width:100%;justify-content:center}}
+
+/* The canvas holds the route line and location dot; the global max-width:100% rule collapsed it to 0px. */
+.leaflet-container canvas{max-width:none!important;max-height:none!important}

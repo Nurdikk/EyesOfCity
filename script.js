@@ -679,6 +679,7 @@ async function planRoute(place, providedOrigin = null) {
       const bounds = routeLine.getBounds();
       if (bounds.isValid()) map.fitBounds(bounds, { padding: [35, 35], maxZoom: 17 });
     }
+    document.getElementById("cityMap").scrollIntoView({ block: "center" });
     routeStatus("Walking route created. Review the directions before setting off. Accessibility and crossing safety are not verified.");
     feedback(`A walking route to ${place.name} is ready. Check the route before travelling.`, true);
   } catch (error) {
