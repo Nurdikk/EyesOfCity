@@ -531,6 +531,7 @@ function useLocation() {
 // OSRM's "driving" URL segment is required even on their dedicated routed-foot endpoint.
 function routeStatus(message) { $("#routeStatus").textContent = message; announce(message); }
 function eraseRoute(cancel = true) {
+  if (typeof navCommand === "function") { if (!nav.rerouting) stopNav(false); navData = null; }
   routeSequence++;
   if (cancel && routeRequest) routeRequest.abort();
   routeRequest = null;
@@ -659,6 +660,7 @@ async function planRoute(place, providedOrigin = null) {
     routeDirections = steps.slice(0, 250).map(instruction);
     if (!routeDirections.length) routeDirections = ["Turn-by-turn instructions are unavailable for this route. Open the route in Google Maps for navigation."];
     routeStepIndex = 0;
+    navData = { place, steps, line: coords };
     const list = $("#routeSteps");
     list.replaceChildren();
     for (const direction of routeDirections) {
@@ -826,6 +828,7 @@ async function findByVoice(command, wantsRoute) {
   }
 }
 async function voiceCommand(raw) {
+  if (navCommand(raw)) return;
   const command = toCommand(raw).toLocaleLowerCase("en").replace(/[.,!?]+$/g, "").trim();
   if (!command) { feedback("Please say or type a command.", true); return; }
   const wantsRoute = /\b(route|navigate|navigation|directions|way to|how (?:do|can) i get|take me to|go to)\b/.test(command)

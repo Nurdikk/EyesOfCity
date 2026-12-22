@@ -1,12 +1,13 @@
 "use strict";
 
-const CACHE_NAME = "city-eyes-shell-v7";
+const CACHE_NAME = "city-eyes-shell-v8";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./style.css",
   "./ru.js",
   "./script.js",
+  "./nav.js",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
