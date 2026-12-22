@@ -8,6 +8,10 @@ const PAGE_SIZE = 24;
 const MAP_MARKER_LIMIT = 180;
 const CACHE_KEY = "city-eyes-osm-places-v3";
 const SEARCH_RADIUS_METERS = 8000;
+const OVERPASS_ENDPOINTS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter"
+];
 const CATEGORIES = {
   all: "All places", pharmacy: "Pharmacies", clinic: "Clinics",
   service: "Public service centers", transport: "Bus stops"
@@ -85,12 +89,10 @@ function savePlaces(places) {
   catch { /* Private mode or storage full: still use live places */ }
 }
 function chooseInitialPlaces() {
-  locations = localPlaces;
-  datasetSource = "local";
+  const cached = savedPlaces();
+  locations = cached ? cached.places : localPlaces;
+  datasetSource = cached ? "cache" : "local";
   dataState = "ready";
-}
-function datasetNotice() {
-  return "UNIVERSITY DEMO: Five curated real-world destinations near Satbayev University. Approximate building coordinates; check entrances and accessibility on site. No places API required.";
 }
 function feedback(message, speak = false) {
   $("#commandFeedback").textContent = message;
@@ -131,7 +133,8 @@ function classify(tags) {
 }
 function addressOf(tags) {
   const street = [tags["addr:street"], tags["addr:housenumber"]].filter(Boolean).join(" ");
-  return [street, tags["addr:city"]].filter(Boolean).join(", ") || "Address not provided";
+  const district = tags["addr:suburb"] || tags["addr:district"];
+  return [street, district, tags["addr:city"] || "Almaty"].filter(Boolean).join(", ") || "Address not provided";
 }
 function normalizedLocation(item) {
   const kind = classify(item.tags || {});
@@ -141,7 +144,7 @@ function normalizedLocation(item) {
   const tags = item.tags || {};
   return {
     id: `${item.type}/${item.id}`, kind, lat: latitude, lon: longitude, isDemo: false,
-    name: tags["name:en"] || tags.name || `${({ pharmacy: "Pharmacy", clinic: "Clinic", service: "Public service center", transport: "Bus stop" })[kind]} (unnamed)`,
+    name: tags["name:en"] || tags["name:ru"] || tags.name || `${({ pharmacy: "Pharmacy", clinic: "Clinic", service: "Public service center", transport: "Bus stop" })[kind]} (unnamed)`,
     address: addressOf(tags),
     hours: tags.opening_hours || "Not listed",
     accessibility: tags.wheelchair === "yes" ? "Wheelchair access tagged: yes" : tags.wheelchair === "no" ? "Wheelchair access tagged: no" : tags.wheelchair === "limited" ? "Wheelchair access tagged: limited" : "Wheelchair accessibility not specified",
@@ -164,7 +167,7 @@ function createMap() {
   }
   map = L.map("cityMap", { scrollWheelZoom: false, tap: true, preferCanvas: true }).setView(ALMATY, 12);
   const tileSources = [
-    { url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", options: { subdomains: "abc", maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>' } },
+    { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", options: { subdomains: "abc", maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>' } },
     { url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", options: { subdomains: "abcd", maxZoom: 20, attribution: '© OpenStreetMap contributors · © <a href="https://carto.com/attributions" target="_blank" rel="noopener noreferrer">CARTO</a>' } },
     { url: "https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png", options: { subdomains: "abc", maxZoom: 19, attribution: '© OpenStreetMap contributors · Humanitarian style' } }
   ];
@@ -172,7 +175,7 @@ function createMap() {
   const addTileSource = () => {
     if (activeTileLayer) map.removeLayer(activeTileLayer);
     const source = tileSources[tileIndex];
-    activeTileLayer = L.tileLayer(source.url, { ...source.options, keepBuffer: 3, updateWhenIdle: true, updateWhenZooming: false });
+    activeTileLayer = L.tileLayer(source.url, { ...source.options, keepBuffer: 4, updateWhenIdle: false, referrerPolicy: "strict-origin-when-cross-origin" });
     activeTileLayer.on("tileerror", () => {
       const now = Date.now();
       if (now - tileErrorWindow > 10000) { tileErrorWindow = now; tileErrorCount = 0; }
@@ -377,25 +380,32 @@ function locationQuery() {
 async function tryOverpass(endpoint, query, parentSignal) {
   const attempt = new AbortController();
   const abort = () => attempt.abort();
-  parentSignal.addEventListener("abort", abort, { once: true });
-  const timeout = window.setTimeout(() => attempt.abort(), 14500);
+  if (parentSignal.aborted) attempt.abort();
+  else parentSignal.addEventListener("abort", abort, { once: true });
+  const timeout = window.setTimeout(() => attempt.abort(), 12000);
   try {
     let response;
     try {
-      response = await fetch(`${endpoint}?data=${encodeURIComponent(query)}`, { signal: attempt.signal });
+      response = await fetch(`${endpoint}?data=${encodeURIComponent(query)}`, {
+        signal: attempt.signal,
+        headers: { Accept: "application/json" }
+      });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
     } catch (error) {
-      if (attempt.signal.aborted) throw error;
+      if (attempt.signal.aborted || parentSignal.aborted) throw error;
       response = await fetch(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+          Accept: "application/json"
+        },
         body: new URLSearchParams({ data: query }),
         signal: attempt.signal
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
     }
     const json = await response.json();
-    if (!Array.isArray(json?.elements) || json.elements.length === 0) throw new Error("Empty or invalid response");
+    if (!Array.isArray(json?.elements) || json.elements.length === 0) throw new Error("No places returned");
     return json.elements;
   } finally {
     window.clearTimeout(timeout);
@@ -403,10 +413,72 @@ async function tryOverpass(endpoint, query, parentSignal) {
   }
 }
 async function loadLocations() {
-  chooseInitialPlaces();
-  mapStatus(`Loaded ${locations.length} curated places near Satbayev University. ${datasetNotice()}`);
+  if (fetchController) fetchController.abort();
+  const cached = savedPlaces();
+  if (cached) {
+    locations = cached.places;
+    datasetSource = "cache";
+  } else {
+    chooseInitialPlaces();
+  }
+  dataState = "loading";
+  visibleCount = PAGE_SIZE;
   render();
-  announce(`Loaded ${locations.length} curated places.`);
+  mapStatus(cached
+    ? `Showing ${locations.length} saved places while refreshing OpenStreetMap data…`
+    : `Loading live OpenStreetMap places within ${SEARCH_RADIUS_METERS / 1000} km of Satbayev University…`);
+
+  const controller = new AbortController();
+  fetchController = controller;
+  let lastError = null;
+  try {
+    const query = locationQuery();
+    let elements = null;
+    for (const endpoint of OVERPASS_ENDPOINTS) {
+      if (controller.signal.aborted) return;
+      try {
+        elements = await tryOverpass(endpoint, query, controller.signal);
+        break;
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        lastError = error;
+      }
+    }
+    if (!elements) throw lastError || new Error("All OpenStreetMap servers are unavailable");
+
+    const seen = new Set();
+    const livePlaces = elements.map(normalizedLocation).filter((place) => {
+      if (!place || seen.has(place.id)) return false;
+      seen.add(place.id);
+      return true;
+    });
+    if (!livePlaces.length) throw new Error("No supported places found in the OpenStreetMap response");
+
+    locations = livePlaces;
+    datasetSource = "live";
+    dataState = "ready";
+    savePlaces(livePlaces);
+    mapStatus(`Loaded ${livePlaces.length} live places from OpenStreetMap within ${SEARCH_RADIUS_METERS / 1000} km of Satbayev University. Map data is community-maintained; opening hours and accessibility are not independently verified.`);
+    render();
+    announce(`Loaded ${livePlaces.length} places from OpenStreetMap.`);
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    dataState = "ready";
+    if (cached) {
+      locations = cached.places;
+      datasetSource = "cache";
+      const savedAt = cached.savedAt ? new Date(cached.savedAt).toLocaleString() : "an earlier visit";
+      mapStatus(`Could not refresh live places. Showing ${locations.length} saved OpenStreetMap results from ${savedAt}. Check your connection and try again. Accessibility data is not independently verified.`);
+    } else {
+      locations = localPlaces;
+      datasetSource = "local";
+      mapStatus(`Live OpenStreetMap data is unavailable (${lastError?.message || error.message}). Showing ${locations.length} curated university fallback places instead. These are not a city-wide database; try refreshing when online.`);
+    }
+    render();
+    announce(cached ? "Showing saved places because live data could not be loaded." : "Live places unavailable. Showing the university fallback dataset.");
+  } finally {
+    if (fetchController === controller) fetchController = null;
+  }
 }
 function mapStatusText() { return ui.status.textContent; }
 
@@ -866,9 +938,9 @@ function refreshMapLayout() {
   mapRecoveryTimer = window.setTimeout(() => {
     if (!map) return;
     map.invalidateSize({ pan: false });
-    if (activeTileLayer) activeTileLayer.redraw();
   }, 250);
 }
+if (window.ResizeObserver) new ResizeObserver(refreshMapLayout).observe(document.getElementById("cityMap"));
 window.addEventListener("pageshow", refreshMapLayout);
 window.addEventListener("resize", refreshMapLayout, { passive: true });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshMapLayout(); });
