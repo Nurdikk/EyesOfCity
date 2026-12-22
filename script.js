@@ -104,8 +104,8 @@ function feedback(message, speak = false) {
 function say(message) {
   if (!("speechSynthesis" in window)) { announce("Text-to-speech is unavailable in this browser."); return; }
   window.speechSynthesis.cancel();
-  const speech = new SpeechSynthesisUtterance(message);
-  speech.lang = "en-US";
+  const speech = new SpeechSynthesisUtterance(tr(message));
+  speech.lang = SPEECH_LANG;
   speech.rate = 0.92;
   window.speechSynthesis.speak(speech);
 }
@@ -144,7 +144,7 @@ function normalizedLocation(item) {
   const tags = item.tags || {};
   return {
     id: `${item.type}/${item.id}`, kind, lat: latitude, lon: longitude, isDemo: false,
-    name: tags["name:en"] || tags["name:ru"] || tags.name || `${({ pharmacy: "Pharmacy", clinic: "Clinic", service: "Public service center", transport: "Bus stop" })[kind]} (unnamed)`,
+    name: (LANG === "ru" && tags["name:ru"]) || tags["name:en"] || tags["name:ru"] || tags.name || `${({ pharmacy: "Pharmacy", clinic: "Clinic", service: "Public service center", transport: "Bus stop" })[kind]} (unnamed)`,
     address: addressOf(tags),
     hours: tags.opening_hours || "Not listed",
     accessibility: tags.wheelchair === "yes" ? "Wheelchair access tagged: yes" : tags.wheelchair === "no" ? "Wheelchair access tagged: no" : tags.wheelchair === "limited" ? "Wheelchair access tagged: limited" : "Wheelchair accessibility not specified",
@@ -723,7 +723,7 @@ function nearestPlace(candidates, origin) {
 }
 function findNamedPlace(command, kind = null) {
   const eligible = locations.filter((place) => !place.isDemo && (!kind || place.kind === kind) && (!taggedAccessOnly || place.accessTags["Wheelchair access"] === "yes"));
-  const normalized = command.toLocaleLowerCase("en").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  const normalized = command.toLocaleLowerCase("en").replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\s+/g, " ").trim();
   // Prefer the complete mapped name instead of a fuzzy match to another place.
   const exact = eligible.filter((place) => normalized.includes(place.name.toLocaleLowerCase("en")))
     .sort((a, b) => b.name.length - a.name.length);
@@ -799,7 +799,7 @@ async function findByVoice(command, wantsRoute) {
   }
 }
 async function voiceCommand(raw) {
-  const command = raw.toLocaleLowerCase("en").replace(/[.,!?]+$/g, "").trim();
+  const command = toCommand(raw).toLocaleLowerCase("en").replace(/[.,!?]+$/g, "").trim();
   if (!command) { feedback("Please say or type a command.", true); return; }
   const wantsRoute = /\b(route|navigate|navigation|directions|way to|how (?:do|can) i get|take me to|go to)\b/.test(command)
     && !/^(?:read|speak|hear|repeat|next|stop|clear)\b/.test(command);
@@ -882,7 +882,7 @@ function toggleVoice() {
   if (!Recognition) { feedback("Speech recognition is unavailable. Type a command in the Ask City Eyes box instead."); return; }
   if ("speechSynthesis" in window) window.speechSynthesis.cancel();
   const instance = new Recognition(); currentRecognition = instance;
-  instance.lang = "en-US"; instance.interimResults = false; instance.maxAlternatives = 1;
+  instance.lang = SPEECH_LANG; instance.interimResults = false; instance.maxAlternatives = 1;
   voiceFeedback = "Starting microphone…"; ui.voice.textContent = voiceFeedback;
   instance.onstart = () => { if (currentRecognition !== instance) return; voiceState(true, "Listening…"); announce("Listening. Speak a command in English."); };
   instance.onresult = (event) => { if (currentRecognition !== instance) return; const transcript = event.results?.[0]?.[0]?.transcript || ""; voiceFeedback = transcript ? `Heard: ${transcript}` : "No speech recognized"; ui.voice.textContent = voiceFeedback; if (transcript) { voiceCommand(transcript).catch(() => feedback("Command could not be completed. Please try again.", true)); } };
