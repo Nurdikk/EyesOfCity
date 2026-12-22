@@ -7,10 +7,11 @@ const ALMATY = [43.237097, 76.931424];
 const PAGE_SIZE = 24;
 const MAP_MARKER_LIMIT = 180;
 const CACHE_KEY = "city-eyes-osm-places-v3";
-const SEARCH_RADIUS_METERS = 8000;
+const SEARCH_RADIUS_METERS = 4000;
 const OVERPASS_ENDPOINTS = [
   "https://overpass-api.de/api/interpreter",
-  "https://overpass.kumi.systems/api/interpreter"
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter"
 ];
 const CATEGORIES = {
   all: "All places", pharmacy: "Pharmacies", clinic: "Clinics",
@@ -403,7 +404,7 @@ async function tryOverpass(endpoint, query, parentSignal) {
   const abort = () => attempt.abort();
   if (parentSignal.aborted) attempt.abort();
   else parentSignal.addEventListener("abort", abort, { once: true });
-  const timeout = window.setTimeout(() => attempt.abort(), 12000);
+  const timeout = window.setTimeout(() => attempt.abort(), 25000);
   try {
     let response;
     try {
@@ -425,7 +426,9 @@ async function tryOverpass(endpoint, query, parentSignal) {
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
     }
-    const json = await response.json();
+    let json;
+    try { json = await response.json(); }
+    catch { throw new Error("server sent an error page"); }
     if (!Array.isArray(json?.elements) || json.elements.length === 0) throw new Error("No places returned");
     return json.elements;
   } finally {
@@ -462,7 +465,7 @@ async function loadLocations() {
         break;
       } catch (error) {
         if (controller.signal.aborted) return;
-        lastError = error;
+        lastError = new Error([lastError?.message, `${new URL(endpoint).hostname}: ${error.name === "AbortError" ? "timeout" : error.message}`].filter(Boolean).join("; "));
       }
     }
     if (!elements) throw lastError || new Error("All OpenStreetMap servers are unavailable");

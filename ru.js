@@ -122,7 +122,7 @@ Reported limited access|Ограниченный доступ
 Close|Закрыть
 ↻ Refresh city places|↻ Обновить места
 Live city data:|Данные города:
-Places are loaded from OpenStreetMap within 8 km of Satbayev University and saved locally for the next visit. If the service is unavailable and no saved results exist, a small university-area fallback list is shown. OpenStreetMap data is community-maintained: coordinates may not mark entrances, and opening hours and accessibility are not independently verified. Map tiles and walking route calculation require internet. Routes are|Места загружаются из OpenStreetMap в радиусе 8 км от университета Сатпаева и сохраняются на устройстве. Если сервис недоступен и сохранённых данных нет, показывается резервный список. Входы, часы работы и доступность не проверены. Для карты и маршрутов нужен интернет. Маршруты
+Places are loaded from OpenStreetMap within 4 km of Satbayev University and saved locally for the next visit. If the service is unavailable and no saved results exist, a small university-area fallback list is shown. OpenStreetMap data is community-maintained: coordinates may not mark entrances, and opening hours and accessibility are not independently verified. Map tiles and walking route calculation require internet. Routes are|Места загружаются из OpenStreetMap в радиусе 4 км от университета Сатпаева и сохраняются на устройстве. Если сервис недоступен и сохранённых данных нет, показывается резервный список. Входы, часы работы и доступность не проверены. Для карты и маршрутов нужен интернет. Маршруты
 not checked for accessibility or safety|не проверены на доступность и безопасность
 and must not be used as the sole mobility aid.|и не должны быть единственным средством ориентирования.
 A community map entry explicitly indicates a feature is available. It has not been independently checked by City Eyes.|Участники карты отметили, что это есть. City Eyes это не проверял.
@@ -157,7 +157,7 @@ const RULES = [
   [/^Showing (\d+) of (\d+) matching places(?: for (.+?))?\.?$/, (m, a, b, q) => `Показано ${a} из ${b}${q ? ` по запросу «${q}»` : ""}`],
   [/^Demo: Showing (\d+) of (\d+).*/, "Демо: показано $1 из $2"],
   [/^Wheelchair access: (.+)$/i, (m, v) => `Доступ на коляске: ${({ "not specified": "не указано", "reported accessible / available": "есть", "reported not accessible / unavailable": "нет", "reported limited access": "ограничен" })[v] || v}`],
-  [/^Loaded (\d+) live places.*/, "Загружено мест из OpenStreetMap: $1 (радиус 8 км). Доступность не проверена."],
+  [/^Loaded (\d+) live places.*/, "Загружено мест из OpenStreetMap: $1 (радиус 4 км). Доступность не проверена."],
   [/^Showing (\d+) saved places while.*/, "Показаны сохранённые места ($1), данные обновляются…"],
   [/^Loading live OpenStreetMap.*/, "Загружаем места из OpenStreetMap…"],
   [/^Could not refresh live places\. Showing (\d+).*/, "Обновить не удалось. Показаны сохранённые места: $1."],
