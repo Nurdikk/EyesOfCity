@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "city-eyes-shell-v2";
+const CACHE_NAME = "city-eyes-shell-v3";
 const APP_SHELL = [
   "./",
   "./index.html",
